@@ -1,0 +1,99 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: postgresqlinstances.database.cnpg.zoe-tek.io
+spec:
+  group: database.cnpg.zoe-tek.io
+  scope: Namespaced
+  names:
+    kind: PostgreSQLInstance
+    plural: postgresqlinstances
+  defaultCompositionRef:
+    name: cnpg.database.zoe-tek.io
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [parameters]
+              properties:
+                writeConnectionSecretToRef:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: {type: string, minLength: 1}
+                deletionPolicy: {type: string, enum: [Delete, Orphan], default: Orphan}
+                parameters:
+                  type: object
+                  required: [engineVersion, masterUsername]
+                  x-kubernetes-validations:
+                    - rule: "!has(self.instanceCount) || !self.multiAZ || self.instanceCount >= 3"
+                      message: Multi-AZ requires at least three instances
+                    - rule: "self.backupRetentionPeriod == 0 || has(self.destinationPath)"
+                      message: Set destinationPath for automated backups
+                  properties:
+                    engineVersion: {type: integer, minimum: 1}
+                    imageCatalogRefName: {type: string, default: postgresql}
+                    dbInstanceClass: {type: string, enum: [x-small, small, medium, large, x-large], default: small}
+                    dbName: {type: string, default: app, minLength: 1}
+                    masterUsername: {type: string, minLength: 1}
+                    allocatedStorage: {type: integer, minimum: 1, default: 20}
+                    walStorage: {type: integer, minimum: 1, default: 5}
+                    storageType: {type: string, minLength: 1}
+                    walStorageClass: {type: string, minLength: 1}
+                    multiAZ: {type: boolean, default: false}
+                    instanceCount: {type: integer, minimum: 1}
+                    min_wal_size: {type: integer, minimum: 1}
+                    max_wal_size: {type: integer, minimum: 1}
+                    max_slot_wal_keep_size: {type: integer, minimum: 1}
+                    postInitTemplateSQL:
+                      type: array
+                      items: {type: string}
+                    backupRetentionPeriod: {type: integer, minimum: 0, default: 7}
+                    destinationPath: {type: string, pattern: '^s3://.+'}
+                    endpointURL: {type: string, minLength: 1}
+                    backup:
+                      type: object
+                      properties:
+                        schedule: {type: string, minLength: 1}
+                        immediate: {type: boolean}
+                        suspend: {type: boolean}
+                        credentialsSecret: {type: string, minLength: 1}
+                        endpointCA:
+                          type: object
+                          required: [name, key]
+                          properties:
+                            name: {type: string}
+                            key: {type: string}
+                    cnpg:
+                      type: object
+                      properties:
+                        cluster: {type: object, x-kubernetes-preserve-unknown-fields: true}
+                        objectStore: {type: object, x-kubernetes-preserve-unknown-fields: true}
+                        scheduledBackup: {type: object, x-kubernetes-preserve-unknown-fields: true}
+                        resources:
+                          type: array
+                          items:
+                            type: object
+                            required: [name, kind, spec]
+                            properties:
+                              name: {type: string, pattern: '^[a-z]([-a-z0-9]*[a-z0-9])?$'}
+                              kind:
+                                type: string
+                                enum: [Database, DatabaseRole, Pooler, Publication, Subscription, Backup, ScheduledBackup, ImageCatalog, ObjectStore]
+                              spec: {type: object, x-kubernetes-preserve-unknown-fields: true}
+            status:
+              type: object
+              properties:
+                clusterName: {type: string}
+                dbInstanceStatus: {type: string}
+                currentPrimary: {type: string}
+                readyInstances: {type: integer}
+                lastSuccessfulBackup: {type: string}
+                endpoint: {type: string}

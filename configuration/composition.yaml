@@ -1,0 +1,126 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: cnpg.database.zoe-tek.io
+  labels:
+    provider: cnpg
+spec:
+  compositeTypeRef:
+    apiVersion: database.cnpg.zoe-tek.io/v1alpha1
+    kind: PostgreSQLInstance
+  mode: Pipeline
+  pipeline:
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{ $xr := .observed.composite.resource }}
+            {{ $name := $xr.metadata.name }}
+            {{ $ns := $xr.metadata.namespace }}
+            {{ $p := $xr.spec.parameters }}
+            {{ $native := default dict $p.cnpg }}
+            {{ $b := default dict $p.backup }}
+            {{ $count := int (default (ternary 3 1 $p.multiAZ) $p.instanceCount) }}
+            {{ $sizes := dict
+              "x-small" (list "500m" "2Gi" "512MB" "1536MB" "2621kB" "128MB" "100")
+              "small" (list "2" "8Gi" "2GB" "6GB" "10485kB" "512MB" "150")
+              "medium" (list "4" "16Gi" "4GB" "12GB" "20971kB" "1GB" "200")
+              "large" (list "8" "32Gi" "8GB" "24GB" "20971kB" "2GB" "400")
+              "x-large" (list "16" "64Gi" "16GB" "48GB" "41943kB" "2GB" "800") }}
+            {{ $s := index $sizes $p.dbInstanceClass }}
+            {{ $limits := dict "cpu" (index $s 0) "memory" (index $s 1) }}
+            {{ $params := dict "ssl_min_protocol_version" "TLSv1.2"
+              "max_slot_wal_keep_size" (printf "%vGB" (default $p.walStorage $p.max_slot_wal_keep_size))
+              "shared_buffers" (index $s 2) "effective_cache_size" (index $s 3)
+              "work_mem" (index $s 4) "maintenance_work_mem" (index $s 5) "max_connections" (index $s 6) }}
+            {{ with $p.min_wal_size }}{{ $_ := set $params "min_wal_size" (printf "%vMB" .) }}{{ end }}
+            {{ with $p.max_wal_size }}{{ $_ := set $params "max_wal_size" (printf "%vGB" .) }}{{ end }}
+            {{ $storage := dict "size" (printf "%vGi" $p.allocatedStorage) }}
+            {{ $wal := dict "size" (printf "%vGi" $p.walStorage) }}
+            {{ with $p.storageType }}{{ $_ := set $storage "storageClass" . }}{{ end }}
+            {{ with (default $p.storageType $p.walStorageClass) }}{{ $_ := set $wal "storageClass" . }}{{ end }}
+            {{ $init := dict "database" $p.dbName "owner" $p.masterUsername }}
+            {{ with $p.postInitTemplateSQL }}{{ $_ := set $init "postInitTemplateSQL" . }}{{ end }}
+            {{ $cluster := dict "instances" $count "storage" $storage "walStorage" $wal
+              "bootstrap" (dict "initdb" $init) "failoverDelay" 30
+              "imageCatalogRef" (dict "apiGroup" "postgresql.cnpg.io" "kind" "ClusterImageCatalog" "name" $p.imageCatalogRefName "major" $p.engineVersion)
+              "resources" (dict "requests" (deepCopy $limits) "limits" $limits)
+              "postgresql" (dict "parameters" $params) }}
+            {{ if $p.multiAZ }}
+              {{ $_ := set $cluster "affinity" (dict "enablePodAntiAffinity" true "podAntiAffinityType" "required" "topologyKey" "topology.kubernetes.io/zone") }}
+            {{ end }}
+            {{ $overrides := default dict $native.cluster }}
+            {{ if $overrides.imageName }}{{ $_ := unset $cluster "imageCatalogRef" }}{{ end }}
+            {{ if $overrides.bootstrap }}{{ $_ := unset $cluster "bootstrap" }}{{ end }}
+            {{ $cluster = mustMergeOverwrite $cluster $overrides }}
+            {{ if and $p.multiAZ (lt (int $cluster.instances) 3) }}{{ fail "multiAZ requires three instances" }}{{ end }}
+            {{ $items := list }}
+            {{ $plugin := "barman-cloud.cloudnative-pg.io" }}
+            {{ if gt (int $p.backupRetentionPeriod) 0 }}
+              {{ $storeName := printf "%s-barman" $name }}
+              {{ $secret := default (printf "%s-s3-tenant-key" $ns) $b.credentialsSecret }}
+              {{ $config := dict "destinationPath" $p.destinationPath
+                "s3Credentials" (dict "accessKeyId" (dict "name" $secret "key" "username") "secretAccessKey" (dict "name" $secret "key" "password"))
+                "wal" (dict "compression" "gzip" "maxParallel" 2) "data" (dict "compression" "gzip" "jobs" 3) }}
+              {{ with $p.endpointURL }}{{ $_ := set $config "endpointURL" . }}{{ end }}
+              {{ with $b.endpointCA }}{{ $_ := set $config "endpointCA" . }}{{ end }}
+              {{ $env := list (dict "name" "AWS_REQUEST_CHECKSUM_CALCULATION" "value" "when_required") (dict "name" "AWS_RESPONSE_CHECKSUM_VALIDATION" "value" "when_required") }}
+              {{ $store := dict "configuration" $config "retentionPolicy" (printf "%vd" $p.backupRetentionPeriod) "instanceSidecarConfiguration" (dict "env" $env) }}
+              {{ $items = append $items (dict "kind" "ObjectStore" "name" "barman" "spec" (mustMergeOverwrite $store (default dict $native.objectStore))) }}
+              {{ $plugins := default list $cluster.plugins }}
+              {{ range $plugins }}{{ if or .isWALArchiver (eq .name $plugin) }}{{ fail "use only one WAL archiver" }}{{ end }}{{ end }}
+              {{ $_ := set $cluster "plugins" (append $plugins (dict "name" $plugin "isWALArchiver" true "parameters" (dict "barmanObjectName" $storeName))) }}
+              {{ $schedule := dict "method" "plugin" "pluginConfiguration" (dict "name" $plugin)
+                "target" "prefer-standby" "backupOwnerReference" "self" "schedule" (default "0 0 1 * * *" $b.schedule)
+                "immediate" (default false $b.immediate) "suspend" (default false $b.suspend) }}
+              {{ $items = append $items (dict "kind" "ScheduledBackup" "name" "plugin-backup" "spec" (mustMergeOverwrite $schedule (default dict $native.scheduledBackup))) }}
+            {{ end }}
+            {{ $items = append $items (dict "kind" "Cluster" "name" "" "spec" $cluster) }}
+            {{ $seen := dict }}
+            {{ range concat $items (default list $native.resources) }}
+              {{ $id := printf "%s-%s" .kind .name | trimSuffix "-" }}
+              {{ if hasKey $seen $id }}{{ fail (printf "duplicate resource %s" $id) }}{{ end }}
+              {{ $_ := set $seen $id true }}
+              {{ $target := $name }}
+              {{ if .name }}{{ $target = printf "%s-%s" $name .name }}{{ end }}
+              {{ $spec := deepCopy .spec }}
+              {{ if not (has .kind (list "Cluster" "ImageCatalog" "ObjectStore")) }}
+                {{ $_ := set $spec "cluster" (dict "name" $name) }}
+              {{ end }}
+            ---
+            apiVersion: postgresql.cnpg.zoe-tek.io/v1alpha1
+            kind: {{ .kind }}
+            metadata:
+              name: {{ $target | quote }}
+              namespace: {{ $ns | quote }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $id | quote }}
+            spec:
+              deletionPolicy: {{ ternary "Delete" $xr.spec.deletionPolicy (eq .kind "ScheduledBackup") }}
+              {{ if and (eq .kind "Cluster") $xr.spec.writeConnectionSecretToRef }}
+              writeConnectionSecretToRef: {{ $xr.spec.writeConnectionSecretToRef | mustToJson }}
+              {{ end }}
+              forProvider: {{ $spec | mustToJson }}
+            {{ end }}
+            ---
+            apiVersion: database.cnpg.zoe-tek.io/v1alpha1
+            kind: PostgreSQLInstance
+            status:
+              clusterName: {{ $name | quote }}
+              endpoint: {{ printf "%s-rw.%s.svc" $name $ns | quote }}
+              {{ with index (default dict .observed.resources) "Cluster" }}
+              {{ with .resource.status.atProvider }}
+              dbInstanceStatus: {{ default "Pending" .phase | quote }}
+              currentPrimary: {{ default "" .currentPrimary | quote }}
+              readyInstances: {{ default 0 .readyInstances }}
+              {{ with .lastSuccessfulBackup }}lastSuccessfulBackup: {{ . | quote }}{{ end }}
+              {{ end }}
+              {{ end }}
+    - step: readiness
+      functionRef:
+        name: function-auto-ready

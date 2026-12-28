@@ -1,0 +1,52 @@
+# Replace the example package reference with your published xpkg.
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-cnpg
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-cnpg
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: provider-cnpg-native
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters, scheduledbackups, backups, databases, databaseroles, poolers, publications, subscriptions, imagecatalogs, clusterimagecatalogs]
+    verbs: [get, create, patch, delete]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [failoverquorums]
+    verbs: [get]
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores]
+    verbs: [get, create, patch, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, update]
+  - apiGroups: [postgresql.cnpg.zoe-tek.io]
+    resources: ["*"]
+    verbs: [get, list, watch, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: provider-cnpg-native
+subjects:
+  - kind: ServiceAccount
+    namespace: crossplane-system
+    name: provider-cnpg
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: provider-cnpg-native
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-cnpg
+spec:
+  package: registry.example.com/zoe-tek/provider-cnpg:v0.1.0
+  runtimeConfigRef:
+    name: provider-cnpg

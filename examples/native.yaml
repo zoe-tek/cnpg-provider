@@ -1,0 +1,17 @@
+apiVersion: postgresql.cnpg.zoe-tek.io/v1alpha1
+kind: Cluster
+metadata:
+  name: inventory
+  namespace: ecommerce
+spec:
+  deletionPolicy: Orphan
+  writeConnectionSecretToRef:
+    name: inventory-connection
+  forProvider:
+    instances: 1
+    bootstrap:
+      initdb:
+        database: inventory
+        owner: inventory_owner
+    storage:
+      size: 20Gi
