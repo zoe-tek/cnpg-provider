@@ -1,0 +1,181 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: backups.postgresql.cnpg.zoe-tek.io
+spec:
+  group: postgresql.cnpg.zoe-tek.io
+  scope: Namespaced
+  names:
+    kind: Backup
+    plural: backups
+    singular: backup
+    categories:
+    - crossplane
+    - managed
+    - cnpg-provider
+  versions:
+  - name: v1alpha1
+    served: true
+    storage: true
+    subresources:
+      status: {}
+    schema:
+      openAPIV3Schema:
+        type: object
+        required:
+        - spec
+        properties:
+          apiVersion:
+            type: string
+          kind:
+            type: string
+          metadata:
+            type: object
+          spec:
+            type: object
+            properties:
+              forProvider:
+                description: 'Specification of the desired behavior of the backup.
+
+                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status'
+                properties:
+                  cluster:
+                    description: The cluster to backup
+                    properties:
+                      name:
+                        description: Name of the referent.
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  method:
+                    default: barmanObjectStore
+                    description: 'The backup method to be used, possible options are
+                      `barmanObjectStore`,
+
+                      `volumeSnapshot` or `plugin`. Defaults to: `barmanObjectStore`.'
+                    enum:
+                    - barmanObjectStore
+                    - volumeSnapshot
+                    - plugin
+                    type: string
+                  online:
+                    description: 'Whether the default type of backup with volume snapshots
+                      is
+
+                      online/hot (`true`, default) or offline/cold (`false`)
+
+                      Overrides the default setting specified in the cluster field
+                      ''.spec.backup.volumeSnapshot.online'''
+                    type: boolean
+                  onlineConfiguration:
+                    description: 'Configuration parameters to control the online/hot
+                      backup with volume snapshots
+
+                      Overrides the default settings specified in the cluster ''.backup.volumeSnapshot.onlineConfiguration''
+                      stanza'
+                    properties:
+                      immediateCheckpoint:
+                        description: 'Control whether the I/O workload for the backup
+                          initial checkpoint will
+
+                          be limited, according to the `checkpoint_completion_target`
+                          setting on
+
+                          the PostgreSQL server. If set to true, an immediate checkpoint
+                          will be
+
+                          used, meaning PostgreSQL will complete the checkpoint as
+                          soon as
+
+                          possible. `false` by default.'
+                        type: boolean
+                      waitForArchive:
+                        default: true
+                        description: 'If false, the function will return immediately
+                          after the backup is completed,
+
+                          without waiting for WAL to be archived.
+
+                          This behavior is only useful with backup software that independently
+                          monitors WAL archiving.
+
+                          Otherwise, WAL required to make the backup consistent might
+                          be missing and make the backup useless.
+
+                          By default, or when this parameter is true, pg_backup_stop
+                          will wait for WAL to be archived when archiving is
+
+                          enabled.
+
+                          On a standby, this means that it will wait only when archive_mode
+                          = always.
+
+                          If write activity on the primary is low, it may be useful
+                          to run pg_switch_wal on the primary in order to trigger
+
+                          an immediate segment switch.'
+                        type: boolean
+                    type: object
+                  pluginConfiguration:
+                    description: Configuration parameters passed to the plugin managing
+                      this backup
+                    properties:
+                      name:
+                        description: Name is the name of the plugin managing this
+                          backup
+                        type: string
+                      parameters:
+                        additionalProperties:
+                          type: string
+                        description: 'Parameters are the configuration parameters
+                          passed to the backup
+
+                          plugin for this backup'
+                        type: object
+                    required:
+                    - name
+                    type: object
+                  target:
+                    description: 'The policy to decide which instance should perform
+                      this backup. If empty,
+
+                      it defaults to `cluster.spec.backup.target`.
+
+                      Available options are empty string, `primary` and `prefer-standby`.
+
+                      `primary` to have backups run always on primary instances,
+
+                      `prefer-standby` to have backups run preferably on the most
+                      updated
+
+                      standby, if available.'
+                    enum:
+                    - primary
+                    - prefer-standby
+                    type: string
+                required:
+                - cluster
+                type: object
+                x-kubernetes-validations:
+                - message: BackupSpec is immutable once set
+                  rule: oldSelf == self
+              mode:
+                type: string
+                enum:
+                - Manage
+                - Observe
+                default: Manage
+                x-kubernetes-validations:
+                - rule: self == oldSelf
+              deletionPolicy:
+                type: string
+                enum:
+                - Delete
+                - Orphan
+                default: Orphan
+            required:
+            - forProvider
+          status:
+            type: object
+            x-kubernetes-preserve-unknown-fields: true

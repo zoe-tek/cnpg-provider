@@ -1,10 +1,11 @@
-apiVersion: meta.pkg.crossplane.io/v1alpha1
+apiVersion: meta.pkg.crossplane.io/v1
 kind: Provider
 metadata:
-  name: provider-template
+  name: provider-cnpg
   annotations:
-    meta.crossplane.io/maintainer: Crossplane Maintainers <info@crossplane.io>
-    meta.crossplane.io/source: github.com/crossplane/provider-template
+    meta.crossplane.io/source: github.com/zoe-tek/cnpg-provider
     meta.crossplane.io/license: Apache-2.0
-    meta.crossplane.io/description: |
-      A template that can be used to create Crossplane providers.
+    meta.crossplane.io/description: Manage CloudNativePG resources in the local cluster
+spec:
+  crossplane:
+    version: ">=v2.0.0"

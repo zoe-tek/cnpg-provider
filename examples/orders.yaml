@@ -1,0 +1,39 @@
+apiVersion: database.cnpg.zoe-tek.io/v1alpha1
+kind: PostgreSQLInstance
+metadata:
+  name: orders
+  namespace: ecommerce
+spec:
+  writeConnectionSecretToRef:
+    name: orders-credentials
+  parameters:
+    engineVersion: 17
+    dbName: orders
+    masterUsername: orders_owner
+    dbInstanceClass: medium
+    allocatedStorage: 100
+    walStorage: 25
+    multiAZ: true
+    backupRetentionPeriod: 14
+    destinationPath: s3://example-backups/ecommerce/orders
+    backup:
+      credentialsSecret: orders-s3
+      schedule: "0 0 1 * * *"
+    cnpg:
+      cluster:
+        postgresql:
+          parameters:
+            max_connections: "250"
+      resources:
+        - kind: Pooler
+          name: writer
+          spec:
+            instances: 2
+            type: rw
+            pgbouncer:
+              poolMode: transaction
+        - kind: Database
+          name: reporting
+          spec:
+            name: reporting
+            owner: orders_owner
